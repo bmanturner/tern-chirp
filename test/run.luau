@@ -59,6 +59,7 @@ end
 
 do
 	local req = director.request({ event = "idle", text = string.rep("é", 2000) .. "Ship it?" })
+	check(req.model == "@judge", "request asks omp's judge role")
 	local msg = req.state.message :: string
 	check(utf8.len(msg) ~= nil, "excerpt cuts on character boundaries")
 	check((utf8.len(msg) :: number) < 900, "excerpt is bounded")

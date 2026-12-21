@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Asks omp's `@judge` model role through `omp auth-gateway stdio`, on omp's credentials, instead of calling TypeSafe with a key of Chirp's own. The `TYPESAFE_API_KEY` and Keychain key are no longer read.
+
 ## 0.1.0
 
 First release.

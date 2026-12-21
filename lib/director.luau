@@ -8,8 +8,10 @@ local voice = require("./voice")
 
 local M = {}
 
-M.URL = "https://api.typesafe.ai/v1/systemone"
-M.MODEL = "jev-latest"
+M.MODEL = "@judge"
+-- The omp gateway route and the command that serves it over stdin/stdout.
+M.PATH = "/v1/systemone"
+M.ARGV = { "omp", "auth-gateway", "stdio" }
 
 export type Turn = {
 	-- "waiting_input" (the agent is blocked on you), "idle" (turn finished) or "test".
@@ -56,7 +58,7 @@ local function excerpt(text: string): string
 	return string.sub(text, 1, head_end) .. " … " .. string.sub(text, tail_start)
 end
 
--- The JSON body (as a table) for POST M.URL.
+-- The JSON body (as a table) of a M.PATH request to M.ARGV.
 function M.request(turn: Turn): { [string]: any }
 	local framing = "Tern is a terminal app with a small beeping robot voice, like R2-D2. "
 		.. "An AI coding agent just "

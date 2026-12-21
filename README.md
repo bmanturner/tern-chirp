@@ -19,22 +19,16 @@ Tested with Tern 0.6.1 on macOS. MIT licensed.
 ## Install
 
 ```sh
-tern plugin install github.com/Noctivoro/tern-chirp
+tern plugin install github.com/bmanturner/tern-chirp
 ```
 
 `tern plugin list` should show `chirp … ready`. Chirp runs in the window half of the plugin. If your window was open before you installed it, run the palette's **Reload plugins** once.
 
-### Give Chirp a Jev key
+### The judge
 
-Jev is in early access from [TypeSafe](https://typesafe.ai). On macOS, store your TypeSafe API key in the Keychain. The command prompts for the key, so it never lands in your shell history:
+Chirp asks omp's `judge` model role through `omp auth-gateway stdio`, on omp's own credentials and role settings. It needs `omp` on Tern's PATH and no key of its own.
 
-```sh
-security add-generic-password -s typesafe-api-key -a default -w
-```
-
-Chirp also reads `TYPESAFE_API_KEY` from Tern's environment, which is the way to set it on Linux.
-
-Without a key, Chirp still speaks, using a local reading instead of Jev. It sounds curious when the agent is waiting for you or its message ends in `?`, and calm otherwise.
+When omp or the judge is unavailable, Chirp still speaks, using a local reading. It sounds curious when the agent is waiting for you or its message ends in `?`, and calm otherwise.
 
 ## What you hear
 
@@ -73,7 +67,7 @@ All of these are in the palette.
 
 ## Privacy
 
-Each spoken turn sends up to about 900 characters of the agent's last message (its start and its end) to TypeSafe's API. Chirp holds your key in memory only. It never writes the key to a log, the plugin's data file or the screen. If you would rather not send agent messages anywhere, leave the key unset and Chirp uses the local reading.
+Each spoken turn sends up to about 900 characters of the agent's last message (its start and its end) to whatever model omp's `judge` role resolves to. Chirp holds no credential.
 
 ## Develop
 

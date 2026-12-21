@@ -2,7 +2,7 @@
   "name": "tern-chirp",
   "version": "0.1.0",
   "private": true,
-  "description": "Chirp: a Jev-driven robot voice that tells you when a Tern agent wants you.",
+  "description": "Chirp: a robot voice, driven by omp's judge role, that tells you when a Tern agent wants you.",
   "license": "MIT",
   "type": "module",
   "engines": {

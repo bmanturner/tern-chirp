@@ -14,7 +14,7 @@ local voice = require("./lib/voice")
 local POLL_MS = 700
 -- A turn shorter than this in the focused pane stays quiet: you watched it.
 local FOCUSED_QUIET_MS = 12000
-local JEV_TIMEOUT_MS = 3000
+local JUDGE_TIMEOUT_MS = 5000
 local MAX_QUEUE = 3
 
 local SAMPLE = "I added the redirect map and the preview build passes. Should I push it to main, or open a PR for review first?"
@@ -24,8 +24,6 @@ type Spoken = { reading: voice.Reading, text: string, label: string }
 
 local agents: { [number]: Agent } = {}
 local primed = false
-local key: string? = nil
-local key_checked = false
 local queue: { Spoken } = {}
 local playing = false
 local slot = 0
@@ -115,75 +113,52 @@ local function speak(reading: voice.Reading, text: string, label: string)
 	play_next()
 end
 
--- The TypeSafe key: TYPESAFE_API_KEY, else the `typesafe-api-key` Keychain
--- item. Read once per window; never logged.
-local function with_key(cb: (string?) -> ())
-	if key_checked then
-		cb(key)
-		return
-	end
-	local env = str(tern.getenv("TYPESAFE_API_KEY"))
-	if env then
-		key, key_checked = env, true
-		cb(key)
-		return
-	end
-	if tern.runtime.os ~= "macos" then
-		key_checked = true
-		cb(nil)
-		return
-	end
-	tern.process.run(
-		{ "/usr/bin/security", "find-generic-password", "-s", "typesafe-api-key", "-a", "default", "-w" },
-		{ timeout_ms = 5000 },
-		function(res: ProcessResult, cx: WindowCx?)
-			key_checked = true
-			key = if res.status == 0 then str((string.gsub(res.stdout, "%s+$", ""))) else nil
-			if not key and cx then
-				cx:toast("info", "Chirp: no TypeSafe key, so the voice skips Jev", "Set TYPESAFE_API_KEY or Keychain item typesafe-api-key")
-			end
-			cb(key)
+-- The gateway's answer to request 1 in its stdout lines: HTTP-style status and body.
+local function gateway_reply(stdout: string): (number?, any)
+	for line in string.gmatch(stdout, "[^\r\n]+") do
+		local ok, msg = pcall(tern.json.decode, line)
+		if ok and type(msg) == "table" and msg.id == 1 then
+			return if type(msg.status) == "number" then msg.status else nil, msg.body
 		end
-	)
+	end
+	return nil, nil
 end
 
--- Jev's reading of a turn, or the local one when Jev is unavailable.
+-- The @judge role's reading of a turn, asked through omp on omp's own
+-- credentials, or the local one when omp or the judge is unavailable.
 local function judge(turn: director.Turn, cb: (voice.Reading) -> ())
-	with_key(function(k: string?)
-		if not k then
-			cb(director.fallback(turn))
-			return
-		end
-		local body = tern.json.encode(director.request(turn))
-		local function attempt(retry: boolean)
-			tern.fetch(director.URL, {
-				method = "POST",
-				headers = { Authorization = "Bearer " .. k, ["Content-Type"] = "application/json", Accept = "application/json" },
-				body = body,
-				timeout_ms = JEV_TIMEOUT_MS,
-			}, function(res: FetchResult)
-				if res.status == 200 then
-					local ok, decoded = pcall(tern.json.decode, res.body)
-					local reading = if ok then director.parse(decoded) else nil
-					if reading then
-						cb(reading)
-						return
-					end
-					tern.log.warn("chirp: malformed Jev answer")
-				elseif retry and (res.status == 429 or res.status == 503 or res.status == 529) then
-					-- TypeSafe answers 529 when overloaded; one quick retry.
-					tern.timer(300, function()
-						attempt(false)
-					end)
+	local line = tern.json.encode({ id = 1, path = director.PATH, body = director.request(turn) }) .. "\n"
+	local function attempt(retry: boolean)
+		local function handler(res: ProcessResult)
+			local status, body = gateway_reply(res.stdout)
+			if status == 200 then
+				local reading = director.parse(body)
+				if reading then
+					cb(reading)
 					return
-				else
-					tern.log.warn("chirp: Jev request failed", res.status, res.error or "")
 				end
-				cb(director.fallback(turn))
-			end)
+				tern.log.warn("chirp: malformed judge answer")
+			elseif retry and (status == 429 or status == 503 or status == 529) then
+				-- An overloaded judge; one quick retry.
+				tern.timer(300, function()
+					attempt(false)
+				end)
+				return
+			else
+				tern.log.warn("chirp: judge request failed", status or res.status, if res.timed_out then "timed out" else res.stderr)
+			end
+			cb(director.fallback(turn))
 		end
-		attempt(true)
-	end)
+		local started, err = pcall(function()
+			tern.process.run(director.ARGV, { stdin = line, timeout_ms = JUDGE_TIMEOUT_MS }, handler)
+		end)
+		if not started then
+			-- omp is not installed or not on Tern's PATH.
+			tern.log.warn("chirp: could not run omp", tostring(err))
+			cb(director.fallback(turn))
+		end
+	end
+	attempt(true)
 end
 
 -- The agent's program name ("omp"), not its whole command line.
