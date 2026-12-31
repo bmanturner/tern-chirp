@@ -9,8 +9,9 @@ M.RATE = 24000
 -- Loudest sample after normalising: well under full scale, so a chirp is
 -- a nudge, not an alarm.
 M.PEAK = 0.5
--- Master low-pass that rounds off the edges of every voice.
-M.SOFTEN_HZ = 2500
+-- Master low-pass that rounds off the edges of every voice, high enough to
+-- keep consonant clicks and hisses.
+M.SOFTEN_HZ = 4500
 
 export type Wave = "sine" | "square" | "saw" | "tri" | "fm" | "noise"
 
@@ -34,6 +35,10 @@ export type Note = {
 	-- Alternates pitch by this ratio at trill_hz (a robot warble).
 	trill: number?,
 	trill_hz: number?,
+	-- Jumps to a random pitch up to this many semitones away, steps_hz times
+	-- a second, sliding briefly between them (a droid's burble).
+	steps: number?,
+	steps_hz: number?,
 	-- FM carrier/modulator ratio and index, which decays with the envelope.
 	fm_ratio: number?,
 	fm_index: number?,
@@ -42,11 +47,16 @@ export type Note = {
 	-- One-pole low-pass sweep in Hz; nil leaves the tone open.
 	cutoff0: number?,
 	cutoff1: number?,
+	-- Two resonances that make a vowel, gliding over the note:
+	-- { F1 start, F2 start, F1 end, F2 end } in Hz. Noise through them whispers.
+	formant: { number }?,
 }
 
 export type Fx = {
 	-- Feedback of the echo, 0..0.6.
 	echo: number,
+	-- Master low-pass in Hz; nil uses SOFTEN_HZ.
+	soften: number?,
 }
 
 local TAU = 2 * math.pi
@@ -67,13 +77,20 @@ local function render_note(mix: { number }, n: Note, seed: number)
 	local first = math.floor(n.t * rate) + 1
 	local count = math.max(1, math.floor(n.d * rate))
 	local last = math.min(#mix, first + count - 1)
-	-- At least 12 ms so no onset clicks.
-	local attack = math.max(0.012, n.attack or 0.012)
+	-- At least 12 ms so no onset clicks; consonant bursts shorter than 40 ms
+	-- may start faster.
+	local attack = math.max(math.min(0.012, n.d * 0.3), n.attack or 0.012)
 	local curve = n.curve or 1.5
 	local vib = n.vib or 0
 	local vib_hz = n.vib_hz or 6
 	local trill = n.trill or 1
 	local trill_hz = n.trill_hz or 20
+	local steps = n.steps or 0
+	local steps_hz = n.steps_hz or 30
+	-- Held step, its target, and which step slot it belongs to.
+	local held, target, slot = 0, 0, -1
+	local slide = math.min(1, TAU * 60 / rate)
+	local dice = bit32.bor(bit32.bxor(seed, 0x9e3779b9), 1)
 	local fm_ratio = n.fm_ratio or 2
 	local fm_index = n.fm_index or 0
 	local ring_hz = n.ring_hz or 0
@@ -85,6 +102,10 @@ local function render_note(mix: { number }, n: Note, seed: number)
 	local noise = bit32.bor(seed, 1)
 	local wave = n.wave
 	local ramp = 0.003 * rate
+	local formant = n.formant
+	-- Two state-variable band-passes (F1, F2), one integrator pair each.
+	local a1, a2, b1, b2 = 0, 0, 0, 0
+	local K1, K2 = 1 / 5, 1 / 8
 
 	for i = first, last do
 		local k = i - first
@@ -101,6 +122,18 @@ local function render_note(mix: { number }, n: Note, seed: number)
 		end
 		if trill ~= 1 and math.floor(secs * trill_hz) % 2 == 1 then
 			f *= trill
+		end
+		if steps > 0 then
+			local at = math.floor(secs * steps_hz)
+			if at ~= slot then
+				slot = at
+				dice = bit32.bxor(dice, bit32.lshift(dice, 13))
+				dice = bit32.bxor(dice, bit32.rshift(dice, 17))
+				dice = bit32.bxor(dice, bit32.lshift(dice, 5))
+				target = steps * (dice / 2147483648 - 1)
+			end
+			held += slide * (target - held)
+			f *= 2 ^ (held / 12)
 		end
 		local dt = f / rate
 
@@ -129,21 +162,40 @@ local function render_note(mix: { number }, n: Note, seed: number)
 		elseif wave == "tri" then
 			s = 1 - 4 * math.abs(phase - 0.5)
 		else
-			-- Noise band around f with a quiet tone under it: a breathy whisper.
 			noise = bit32.bxor(noise, bit32.lshift(noise, 13))
 			noise = bit32.bxor(noise, bit32.rshift(noise, 17))
 			noise = bit32.bxor(noise, bit32.lshift(noise, 5))
 			local white = noise / 2147483648 - 1
-			local hi = math.min(1, TAU * f * 1.5 / rate)
-			local lo = math.min(1, TAU * f * 0.6 / rate)
-			bp_hi += hi * (white - bp_hi)
-			bp_lo += lo * (white - bp_lo)
-			s = (bp_hi - bp_lo) * 2.2 + 0.3 * math.sin(TAU * phase)
+			if formant then
+				-- The formants shape it: white noise and a trace of tone.
+				s = white + 0.15 * math.sin(TAU * phase)
+			else
+				-- Noise band around f with a quiet tone under it: a breathy whisper.
+				local hi = math.min(1, TAU * f * 1.5 / rate)
+				local lo = math.min(1, TAU * f * 0.6 / rate)
+				bp_hi += hi * (white - bp_hi)
+				bp_lo += lo * (white - bp_lo)
+				s = (bp_hi - bp_lo) * 2.2 + 0.3 * math.sin(TAU * phase)
+			end
 		end
 		phase = (phase + dt) % 1
 
 		if ring_hz > 0 then
 			s *= 0.55 + 0.45 * math.sin(TAU * ring_hz * secs)
+		end
+		if formant then
+			-- Zero-delay state-variable band-passes, unity gain at each centre.
+			local g1 = math.tan(math.pi * math.min(0.45 * rate, formant[1] + (formant[3] - formant[1]) * p) / rate)
+			local g2 = math.tan(math.pi * math.min(0.45 * rate, formant[2] + (formant[4] - formant[2]) * p) / rate)
+			local h1 = 1 / (1 + g1 * (g1 + K1))
+			local v1 = h1 * (g1 * (s - b1) + a1)
+			local w1 = b1 + g1 * v1
+			a1, b1 = 2 * v1 - a1, 2 * w1 - b1
+			local h2 = 1 / (1 + g2 * (g2 + K2))
+			local v2 = h2 * (g2 * (s - b2) + a2)
+			local w2 = b2 + g2 * v2
+			a2, b2 = 2 * v2 - a2, 2 * w2 - b2
+			s = 0.15 * s + K1 * v1 + 0.6 * K2 * v2
 		end
 		if c0 then
 			local cutoff = c0 + ((c1 :: number) - c0) * p
@@ -205,7 +257,7 @@ function M.render(notes: { Note }, fx: Fx, seed: number?): (string, number)
 	end
 
 	-- Two one-pole low-passes (12 dB/octave): softer highs, same shapes.
-	local a = math.min(1, TAU * M.SOFTEN_HZ / rate)
+	local a = math.min(1, TAU * (fx.soften or M.SOFTEN_HZ) / rate)
 	local s1, s2 = 0, 0
 	for i = 1, count do
 		s1 += a * (mix[i] - s1)

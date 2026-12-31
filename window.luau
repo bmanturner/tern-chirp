@@ -19,7 +19,9 @@ local MAX_QUEUE = 3
 
 local SAMPLE = "I added the redirect map and the preview build passes. Should I push it to main, or open a PR for review first?"
 
-type Agent = { state: string, since: number }
+-- `since` is nil when Chirp first saw the pane in this state (at startup or
+-- after a plugin reload), so the turn's real length is unknown.
+type Agent = { state: string, since: number? }
 type Spoken = { reading: voice.Reading, text: string, label: string }
 
 local agents: { [number]: Agent } = {}
@@ -31,6 +33,10 @@ local last: Spoken? = nil
 
 local function enabled(): boolean
 	return tern.kv.get("enabled") ~= false
+end
+
+local function style(): voice.Style
+	return if tern.kv.get("style") == "babble" then "babble" else "astromech"
 end
 
 local function volume(): number
@@ -76,7 +82,8 @@ local function play_next()
 	if not item then
 		return
 	end
-	local notes, fx, seed = voice.compose(item.reading, item.text)
+	local sung = style()
+	local notes, fx, seed = voice.compose(item.reading, item.text, sung)
 	local started = tern.now()
 	local wav, secs = synth.render(notes, fx, seed)
 	local render_ms = tern.now() - started
@@ -87,7 +94,7 @@ local function play_next()
 	local r = item.reading
 	tern.kv.set("last", {
 		label = item.label, mood = r.mood, voice = r.voice, pitch = r.pitch, rate = r.rate,
-		energy = r.energy, asks = r.asks, confidence = r.confidence, source = r.source,
+		energy = r.energy, request = r.request, gesture = r.gesture, confidence = r.confidence, source = r.source, style = sung,
 		model = r.model or tern.json.null, seconds = secs, render_ms = render_ms, at = os.time(),
 	})
 	local argv = player(path)
@@ -208,9 +215,9 @@ local function tick(cx: WindowCx)
 			seen[a.pane] = true
 			local prev = agents[a.pane]
 			if not prev then
-				agents[a.pane] = { state = a.state, since = now }
+				agents[a.pane] = { state = a.state :: string, since = nil }
 			elseif prev.state ~= a.state then
-				local turn_ms = if prev.state == "working" then now - prev.since else nil
+				local turn_ms = if prev.state == "working" and prev.since then now - prev.since else nil
 				agents[a.pane] = { state = a.state, since = now }
 				local wants = (a.state == "waiting_input")
 					or (a.state == "idle" and prev.state == "working")
@@ -306,10 +313,19 @@ tern.command({
 			return
 		end
 		local r = item.reading
-		local asks = if r.asks >= 0.5 then "wants your answer" else "just letting you know"
+		local wants = ({
+			answer = "wants your answer",
+			approval = "wants a go-ahead",
+			help = "needs your help",
+		})[r.request] or "just letting you know"
+		local gesture = voice.gesture(r)
 		cx:toast(
 			"info",
-			string.format("%s: %s, %s voice, %s", item.label, r.mood, r.voice, asks),
+			string.format(
+				"%s: %s, %s %s%s, %s",
+				item.label, r.mood, r.voice, if style() == "astromech" then "droid" else "voice",
+				if gesture ~= "none" then ", " .. gesture else "", wants
+			),
 			string.format(
 				"pitch %.2f · pace %.2f · energy %.2f · sure %.0f%% · %s",
 				r.pitch, r.rate, r.energy, r.confidence * 100, if r.source == "jev" then (r.model or "jev") else "local, no Jev"
@@ -326,6 +342,20 @@ local function nudge(cx: WindowCx, by: number)
 		speak(last.reading, last.text, last.label)
 	end
 end
+
+tern.command({
+	id = "style",
+	title = "Chirp: Switch between astromech and babble mode",
+	icon = "bell",
+	run = function(cx: WindowCx)
+		local droid = style() ~= "astromech"
+		tern.kv.set("style", if droid then "astromech" else "babble")
+		cx:toast("info", if droid then "Chirp speaks astromech" else "Chirp babbles")
+		if last then
+			speak(last.reading, last.text, last.label)
+		end
+	end,
+})
 
 tern.command({
 	id = "louder",

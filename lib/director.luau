@@ -1,8 +1,9 @@
 --!strict
 -- Asks Jev how Tern should sound about a finished agent turn. Jev only picks
--- among the options below (mood, voice, pitch, pace, energy, whether you are
--- asked something) and returns probabilities; voice.compose turns them into
--- beeps. Pure functions: the window half does the HTTP and JSON.
+-- among the options below (mood, voice, pitch, pace, energy, what the agent
+-- wants from you, and a sound effect) and returns probabilities;
+-- voice.compose turns them into beeps. Pure functions: the window half does
+-- the HTTP and JSON.
 
 local voice = require("./voice")
 
@@ -39,6 +40,23 @@ local VOICES: { [string]: string } = {
 	robot = "buzzy metallic: technical, logs, errors",
 	chatter = "quick warbling: a long report with a lot to say",
 	whisper = "soft and airy: a small, low-stakes note",
+}
+
+local REQUESTS: { [string]: string } = {
+	none = "wants nothing: a report or status update",
+	answer = "asks the user a question or for their opinion or a choice",
+	approval = "asks for a go-ahead or permission to continue",
+	help = "is blocked and needs the user to fix, provide or unblock something",
+}
+
+local GESTURES: { [string]: string } = {
+	none = "no sound effect: the message speaks for itself",
+	whistle = "an impressed wolf-whistle: a great result",
+	giggle = "a playful giggle: light-hearted, amused, a happy surprise",
+	hum = "a contented hum: thinking it over, steady progress",
+	gasp = "a sharp gasp: something unexpected or alarming",
+	stutter = "nervous stuttering beeps: unsure, hesitant",
+	scream = "a falling scream: disaster, everything broke",
 }
 
 local LEVELS = 5
@@ -99,9 +117,16 @@ function M.request(turn: Turn): { [string]: any }
 				instructions = framing .. "How much energy should it have?",
 				criteria = { "sleepy", "low", "medium", "lively", "bursting" },
 			},
-			asks = {
-				type = "noul",
-				instructions = "The message asks the user to answer, decide, approve, or provide something.",
+			request = {
+				type = "choice",
+				instructions = framing .. "What does the message want from the user?",
+				criteria = REQUESTS,
+			},
+			gesture = {
+				type = "choice",
+				instructions = framing
+					.. "Which sound effect, if any, would R2-D2 add to this message? Pick none unless one clearly fits.",
+				criteria = GESTURES,
 			},
 		},
 	}
@@ -162,9 +187,10 @@ function M.parse(body: any): voice.Reading?
 	local a = body.answers
 	local moods = dist(a.mood, voice.MOODS)
 	local voices = dist(a.voice, voice.VOICES)
+	local requests = dist(a.request, voice.REQUESTS)
+	local gestures = dist(a.gesture, voice.GESTURES)
 	local pitch, rate, energy = level(a.pitch), level(a.rate), level(a.energy)
-	local asks = if type(a.asks) == "table" and type(a.asks.noul) == "number" then a.asks.noul else nil
-	if not (moods and voices and pitch and rate and energy and asks) then
+	if not (moods and voices and requests and gestures and pitch and rate and energy) then
 		return nil
 	end
 	local confidence = if type(a.mood.confidence) == "number" then a.mood.confidence else 1
@@ -176,7 +202,11 @@ function M.parse(body: any): voice.Reading?
 		pitch = pitch,
 		rate = rate,
 		energy = energy,
-		asks = math.clamp(asks, 0, 1),
+		request = top(requests, voice.REQUESTS),
+		requests = requests,
+		asks = 1 - requests.none,
+		gesture = top(gestures, voice.GESTURES),
+		gestures = gestures,
 		confidence = math.clamp(confidence, 0, 1),
 		source = "jev",
 		model = if type(body.model) == "string" then body.model else nil,
@@ -198,6 +228,7 @@ function M.fallback(turn: Turn): voice.Reading
 	local asks = turn.event == "waiting_input" or string.sub(trimmed, -1) == "?"
 	local mood = if asks then "curious" else "calm"
 	local v = if asks then "chirp" else "bubble"
+	local request = if asks then "answer" else "none"
 	return {
 		mood = mood,
 		moods = one(voice.MOODS, mood),
@@ -206,7 +237,11 @@ function M.fallback(turn: Turn): voice.Reading
 		pitch = 0.5,
 		rate = 0.5,
 		energy = 0.5,
+		request = request,
+		requests = one(voice.REQUESTS, request),
 		asks = if asks then 1 else 0,
+		gesture = "none",
+		gestures = one(voice.GESTURES, "none"),
 		confidence = 1,
 		source = "local",
 		model = nil,

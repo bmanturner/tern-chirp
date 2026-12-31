@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Babbles the agent's own words instead of one or two syllables: one beep per word, with vowels as formants and consonants as clicks and hisses. The mood sets the intonation of the whole phrase. The master low-pass rises from 2.5 to 4.5 kHz so the consonants come through.
+- Splits each sound into what happened and what the agent wants. Jev now answers a `request` question (none, answer, approval, help) in place of `asks`, and a `gesture` question that adds a whistle, giggle, hum, gasp, stutter or scream.
+- Sings as an astromech droid by default: each word a pure-tone beep, swoop, whoop or burble. **Chirp: Switch between astromech and babble mode** switches to babbling the words with vowels and consonants instead.
+- Speaks a focused agent's turn that was already running when Chirp loaded. Tern reloads the plugin whenever a file in its folder changes, and the turn used to be timed from the reload, so it looked short and stayed quiet.
 - Asks omp's `@judge` model role through `omp auth-gateway stdio`, on omp's credentials, instead of calling TypeSafe with a key of Chirp's own. The `TYPESAFE_API_KEY` and Keychain key are no longer read.
 
 ## 0.1.0

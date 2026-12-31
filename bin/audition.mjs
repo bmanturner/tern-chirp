@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Renders every preset mood in test/presets.luau to WAV files and, with
-// --play, plays them in turn: a way to hear Chirp without waiting for an agent.
+// Renders every preset mood in test/presets.luau to WAV files, astromech and
+// then babble mode (under babble/), and with --play, plays them in turn: a way to hear
+// Chirp without waiting for an agent.
 //   node bin/audition.mjs [--out DIR] [--play]
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -23,8 +24,9 @@ const lines = execFileSync("luau", ["--codegen", "test/presets.luau"], { cwd: ro
 for (const line of lines) {
   const [name, secs, ms, hex] = line.split("\t");
   const file = join(out, `${name}.wav`);
+  mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, Buffer.from(hex, "hex"));
-  console.log(`${name.padEnd(18)} ${secs}s  rendered in ${ms} ms  ${file}`);
+  console.log(`${name.padEnd(25)} ${secs}s  rendered in ${ms} ms  ${file}`);
   // 0.2 is Chirp's default volume, so this is how it sounds in Tern.
   if (play) execFileSync("afplay", ["-v", "0.2", file]);
 }
